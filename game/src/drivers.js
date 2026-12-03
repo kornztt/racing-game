@@ -70,24 +70,54 @@ export class AiDriver {
     if (car.offRoad) lane = 0;
     if (this.mistake > 0) { this.mistake -= dt; lane += Math.sin(this.wobble * 7) * 14; }
     else if (Math.random() < dt * 0.012) this.mistake = 0.7;
-    // Do not shove the car ahead: if a rival sits on the racing line in
-    // front of us, move the target to the other side and lift off when
-    // close, instead of ramming it lap after lap.
+    // Slipstream discipline: if a rival sits right ahead in the draft
+    // cone, tuck in behind them — match their line and hold the gap —
+    // instead of swerving around them. The v4 pack turned into a
+    // demolition derby because the draft pulled trailers in while the
+    // old avoid threw them sideways into each other. Only swerve when
+    // the car ahead is offset, never when it is straight ahead in the
+    // wake — that is where the draft lives.
     let avoid = 0;
     let lift = false;
+    let tooClose = false;
     if (cars) {
+      let follow = null;
       for (const other of cars) {
         if (other === car || other.finished) continue;
         const dx = other.x - car.x;
         const dy = other.y - car.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 95) continue;
-        const forward = dx * Math.cos(car.angle) + dy * Math.sin(car.angle);
-        const lateral = -dx * Math.sin(car.angle) + dy * Math.cos(car.angle);
-        if (forward > 0 && forward < 95 && Math.abs(lateral) < 46) {
-          avoid = lateral >= 0 ? -34 : 34;
-          if (forward < 58 && Math.abs(lateral) < 42) lift = true;
-          break;
+        if (dist < 26 || dist > 130) continue;
+        const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+        if ((dx * fx + dy * fy) / dist < 0.86) continue;
+        if (Math.cos(other.angle) * fx + Math.sin(other.angle) * fy < 0.85) continue;
+        follow = { other, fwd: dx * fx + dy * fy };
+        break;
+      }
+      if (follow) {
+        // Hold the gap: lift off under 58 px, brake under 40. Do NOT
+        // match the leader's line — converging every trailer onto one
+        // lateral piled the v4 pack into a single knot at the apex.
+        // Each car keeps its own lane; the cone is wide enough that the
+        // draft still forms across the two-line pack. The 58 px hold
+        // keeps the train inside the 130 px draft cone: at 70 the gaps
+        // stretched past it and the cones went dark.
+        if (follow.fwd < 58) lift = true;
+        if (follow.fwd < 40) tooClose = true;
+      } else {
+        for (const other of cars) {
+          if (other === car || other.finished) continue;
+          const dx = other.x - car.x;
+          const dy = other.y - car.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 95) continue;
+          const forward = dx * Math.cos(car.angle) + dy * Math.sin(car.angle);
+          const lateral = -dx * Math.sin(car.angle) + dy * Math.cos(car.angle);
+          if (forward > 0 && forward < 95 && Math.abs(lateral) < 46) {
+            avoid = lateral >= 0 ? -34 : 34;
+            if (forward < 58 && Math.abs(lateral) < 42) lift = true;
+            break;
+          }
         }
       }
     }
@@ -113,7 +143,7 @@ export class AiDriver {
     const sliding = car.drift > 0.28 && Math.abs(car.speed) > 220;
     return {
       throttle: !sliding && !lift && car.speed < targetSpeed ? 1 : 0,
-      brake: sliding || car.speed > targetSpeed + 40 ? 1 : 0,
+      brake: sliding || tooClose || car.speed > targetSpeed + 40 ? 1 : 0,
       steer: Math.max(-1, Math.min(1, diff * 3.0)),
       handbrake: false,
     };

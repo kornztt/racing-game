@@ -69,11 +69,19 @@ function sampleLoop() {
     }
   }
   // Heading, curvature and distance along the loop for every sample.
+  // Angles first, in their own pass: curvature reads the heading 6
+  // samples ahead and behind, and reading it in the same pass sees
+  // undefined angles and turns every curve into NaN (the old bug — the
+  // curbs then drew everywhere instead of only on the bends).
   let total = 0;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[(i - 1 + pts.length) % pts.length];
     const b = pts[(i + 1) % pts.length];
     pts[i].angle = Math.atan2(b.y - a.y, b.x - a.x);
+    if (i > 0) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    pts[i].dist = total;
+  }
+  for (let i = 0; i < pts.length; i++) {
     const ahead = pts[(i + 6) % pts.length];
     const behind = pts[(i - 6 + pts.length) % pts.length];
     const turn = Math.atan2(
@@ -81,8 +89,6 @@ function sampleLoop() {
       Math.cos(ahead.angle - behind.angle),
     );
     pts[i].curve = turn; // signed bend over a 12-sample window
-    if (i > 0) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-    pts[i].dist = total;
   }
   const last = Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y);
   return { pts, length: total + last };
@@ -209,6 +215,39 @@ export class Track {
     }
     // Grandstand + flag poles beside the start straight (south side).
     const s0 = this.pts[0];
-    return { trees, rocks, bushes, grandstand: { x: s0.x + 60, y: s0.y + 150 } };
+    // Palm trees down the beach strip: the coast reads as a coast, not a
+    // lawn, in the beach-straight frame. They live on the sand (x 2500–
+    // 2555), clear of the road and the ocean.
+    const palms = [];
+    for (let i = 0; i < 26; i++) {
+      const y = 60 + rnd() * (WORLD_H - 120);
+      const x = 2502 + rnd() * 50;
+      palms.push({ x, y, s: 0.8 + rnd() * 0.6, lean: (rnd() - 0.5) * 0.5 });
+    }
+    // Tyre stacks at the sharpest corners: a dark ring with a white top
+    // at the outside edge of the road, so the bends read as racetrack.
+    // Pick the sharpest samples, spaced at least 120 samples apart.
+    const tireStacks = [];
+    const sharp = [];
+    for (let i = 0; i < this.count; i += 4) {
+      if (Math.abs(this.pts[i].curve) >= 0.16) sharp.push(i);
+    }
+    const stackIdx = [];
+    for (const i of sharp) {
+      const tooClose = stackIdx.some((t) => {
+        const fwd = ((t - i) % this.count + this.count) % this.count;
+        const back = ((i - t) % this.count + this.count) % this.count;
+        return fwd < 120 || back < 120;
+      });
+      if (tooClose) continue;
+      stackIdx.push(i);
+      const p = this.pts[i];
+      const side = this.pts[i].curve > 0 ? -1 : 1;
+      const nx = Math.cos(p.angle + Math.PI / 2);
+      const ny = Math.sin(p.angle + Math.PI / 2);
+      tireStacks.push({ x: p.x + nx * side * (ROAD_HALF + 16), y: p.y + ny * side * (ROAD_HALF + 16) });
+      if (tireStacks.length >= 6) break;
+    }
+    return { trees, rocks, bushes, palms, tireStacks, grandstand: { x: s0.x + 60, y: s0.y + 150 } };
   }
 }

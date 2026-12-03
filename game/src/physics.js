@@ -18,6 +18,30 @@ export const CAR_SPECS = [
   { name: 'VIOLET', color: '#8b46e8', dark: '#471a86', top: 555, accel: 430, grip: 3.9, turn: 3.4 },
 ];
 
+// Slipstream: is `me` tucked right behind another car, close enough and
+// straight enough to ride its wake? The leader must be 26–130 px ahead,
+// inside a narrow cone in front of `me`, travelling roughly the same way.
+// Returns the car being drafted, or null. A draft is worth +25% nominal
+// top speed — the second half of the pack fight, next to the boost pads.
+export function draftBehind(me, others) {
+  if (!others) return null;
+  const fx = Math.cos(me.angle), fy = Math.sin(me.angle);
+  let best = null, bestD = Infinity;
+  for (const other of others) {
+    if (other === me || other.finished) continue;
+    const dx = other.x - me.x, dy = other.y - me.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 26 || d > 130) continue;
+    // The leader must be ahead of us, not beside or behind.
+    if ((dx * fx + dy * fy) / d < 0.86) continue;
+    // And travelling roughly our way, or the wake is not there to ride.
+    const dot = Math.cos(other.angle) * fx + Math.sin(other.angle) * fy;
+    if (dot < 0.85) continue;
+    if (d < bestD) { bestD = d; best = other; }
+  }
+  return best;
+}
+
 export class Car {
   constructor(specIndex, isPlayer) {
     const spec = CAR_SPECS[specIndex];
@@ -43,6 +67,8 @@ export class Car {
     this.collisionFlash = 0;
     this.boost = 0; // seconds of pad boost left
     this.boostCd = 0; // seconds until the next pad can trigger again
+    this.draft = 0; // seconds of slipstream left (refreshed while drafting)
+    this.draftTarget = null; // the car ahead whose slipstream we ride
     // Unwrapped distance travelled, in samples, since the car was placed.
     // Laps and gates are judged on this, never on a single frame's progress:
     // a car that slides across the infield can jump 200 samples in one
@@ -68,13 +94,29 @@ export class Car {
   }
 
   // Drive one step. input: { throttle 0..1, brake 0..1, steer -1..1,
-  // handbrake bool }. dt in seconds. Returns events for sound/particles.
-  step(track, input, dt) {
-    const events = { skid: false, scrape: false, bump: false, boosted: false };
+  // handbrake bool }. dt in seconds. `others` is the full car list when
+  // the race runs it — slipstream needs to see the cars ahead. Returns
+  // events for sound/particles.
+  step(track, input, dt, others) {
+    const events = { skid: false, scrape: false, bump: false, boosted: false, drafted: false };
     const spec = this.spec;
     const near = track.nearest(this.x, this.y, this.progress);
     this.offRoad = near.dist > ROAD_HALF - 4;
     this.progress = near.index;
+
+    // Slipstream: riding a rival's wake gives +25% top speed while tucked
+    // in. It refreshes every step the car stays in the cone and decays
+    // 0.25 s after falling out, so the wake reads as a state, not a flicker.
+    const target = !this.offRoad ? draftBehind(this, others) : null;
+    if (target) {
+      if (this.draft <= 0) events.drafted = true;
+      this.draft = 0.25;
+      this.draftTarget = target;
+    } else if (this.draft > 0) {
+      this.draft -= dt;
+      if (this.draft <= 0) this.draftTarget = null;
+    }
+    const drafting = this.draft > 0;
 
     // Boost pads: crossing a glowing pad on the road (not the grass beside
     // it) gives 1.2 s at +35% top speed, then a 4 s cooldown per car.
@@ -95,11 +137,12 @@ export class Car {
     if (this.spin > 0) this.spin -= dt;
 
     // Longitudinal: throttle, brake/reverse, drag, off-road bogging.
-    // A live pad boost raises the top speed and the acceleration.
+    // A live pad boost raises the top speed and the acceleration; a
+    // slipstream adds a smaller top-speed lift on top of it.
     const boosting = this.boost > 0;
-    const top = (this.offRoad ? spec.top * 0.52 : spec.top) * (boosting ? 1.35 : 1);
+    const top = (this.offRoad ? spec.top * 0.52 : spec.top) * (boosting ? 1.35 : 1) * (drafting ? 1.25 : 1);
     if (input.throttle > 0 && this.speed < top) {
-      this.speed += spec.accel * (boosting ? 1.4 : 1) * input.throttle * dt * (1 - this.speed / (top * 1.15));
+      this.speed += spec.accel * (boosting ? 1.4 : 1) * (drafting ? 1.15 : 1) * input.throttle * dt * (1 - this.speed / (top * 1.15));
     }
     if (input.brake > 0) {
       if (this.speed > 8) this.speed -= 720 * input.brake * dt;

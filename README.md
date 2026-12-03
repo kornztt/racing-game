@@ -21,6 +21,12 @@ just enough to keep the field close for all three laps. A lap only counts
 when you pass every checkpoint gate in order and then cross the line —
 cutting the track wins nothing.
 
+**The fight:** three glowing boost pads sit on the road — beach straight,
+start line, hairpin exit — and crossing one on the asphalt gives 1.2 s at
++35% top speed. Tuck right behind a rival and you ride their slipstream:
+an amber wake worth +25% top speed until you pull out to pass. The pack
+is always nose-to-tail, trading the wake for the pads.
+
 **The feel:** countdown lights, drift smoke and tyre marks, sparks and a
 wobble when cars touch, dust and a speed cut off the road, a live speedometer,
 lap/position/time HUD, a minimap, and a synthesised engine note that climbs

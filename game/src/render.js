@@ -61,7 +61,8 @@ function roundRect(ctx, x, y, w, h, r) {
 function drawCarShape(ctx, car) {
   // Long warm shadow, thrown east by the low western sun, then a top-down
   // car: body, cabin, nose stripe, number, lights. A live pad boost gets
-  // a cyan ring so the boost reads even at thumbnail size.
+  // a cyan ring so the boost reads even at thumbnail size; a slipstream
+  // gets a thinner amber ring, so the two mechanics never look alike.
   if (car.boost > 0) {
     ctx.save();
     ctx.translate(car.x, car.y);
@@ -74,6 +75,16 @@ function drawCarShape(ctx, car) {
     ctx.lineWidth = 9;
     ctx.beginPath();
     ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (car.draft > 0) {
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.strokeStyle = 'rgba(255, 183, 3, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 27, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -213,16 +224,51 @@ export class Renderer {
       ctx.fillStyle = '#4c7a3d';
       ctx.beginPath(); ctx.arc(b.x, b.y, 8 * b.s, 0, Math.PI * 2); ctx.fill();
     }
+    // Palm trees on the beach strip: trunk leaning seaward, fronds as
+    // green arcs. They only exist on the sand, so the coast frame reads
+    // as a coast at a glance.
+    for (const p of track.scenery.palms) {
+      if (p.x < vx0 || p.x > vx1 || p.y < vy0 || p.y > vy1) continue;
+      const topX = p.x + p.lean * 26;
+      const topY = p.y - 22 * p.s;
+      ctx.strokeStyle = '#7a5a34';
+      ctx.lineWidth = 4 * p.s;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(topX, topY); ctx.stroke();
+      ctx.strokeStyle = '#2e7d32';
+      ctx.lineWidth = 3 * p.s;
+      for (let f = -2; f <= 2; f++) {
+        ctx.beginPath();
+        ctx.moveTo(topX, topY);
+        ctx.quadraticCurveTo(topX + f * 9, topY - 8, topX + f * 13, topY + 4);
+        ctx.stroke();
+      }
+    }
+    // Tyre stacks at the sharp bends: dark rings with a pale top, parked
+    // just outside the asphalt so the corners read as racetrack.
+    for (const t of track.scenery.tireStacks) {
+      if (t.x < vx0 || t.x > vx1 || t.y < vy0 || t.y > vy1) continue;
+      ctx.fillStyle = '#22262b';
+      ctx.beginPath(); ctx.arc(t.x, t.y, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#e8e8e8';
+      ctx.beginPath(); ctx.arc(t.x, t.y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#22262b';
+      ctx.beginPath(); ctx.arc(t.x, t.y, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
     // Grandstand by the start straight.
     const g = track.scenery.grandstand;
     ctx.fillStyle = '#c65b3c';
     ctx.fillRect(g.x - 90, g.y - 20, 180, 40);
     ctx.fillStyle = '#f4ead2';
     for (let i = 0; i < 9; i++) ctx.fillRect(g.x - 82 + i * 19, g.y - 14, 12, 10);
-    ctx.fillStyle = '#243447';
+    // The stand's name sits on a dark pill, not bare on the grass: the
+    // old dark-on-green label vanished at thumbnail size.
+    ctx.fillStyle = 'rgba(12, 20, 30, 0.85)';
+    roundRect(ctx, g.x - 78, g.y + 24, 156, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('SUNSET COAST', g.x, g.y + 34);
+    ctx.fillText('SUNSET COAST', g.x, g.y + 41);
 
     this.drawTrack(ctx, track, vx0, vy0, vx1, vy1, time);
     // Tyre marks.
@@ -235,6 +281,36 @@ export class Renderer {
       ctx.restore();
     }
     for (const car of cars) drawCarShape(ctx, car);
+    // Slipstream wakes: an amber cone from the lead car's tail to the
+    // drafting car behind it, so the draft reads at thumbnail size as a
+    // bright amber streak in the pack — not just a number on the speedo.
+    for (const car of cars) {
+      if (car.draft <= 0 || !car.draftTarget) continue;
+      const lead = car.draftTarget;
+      const mx = (lead.x + car.x) / 2;
+      const my = (lead.y + car.y) / 2;
+      const ang = Math.atan2(car.y - lead.y, car.x - lead.x);
+      const len = Math.hypot(car.x - lead.x, car.y - lead.y);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(ang);
+      ctx.fillStyle = 'rgba(255, 183, 3, 0.30)';
+      ctx.beginPath();
+      ctx.moveTo(-len / 2, 0);
+      ctx.lineTo(len / 2, -13);
+      ctx.lineTo(len / 2, 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 183, 3, 0.75)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-len / 2, 0);
+      ctx.lineTo(len / 2, -13);
+      ctx.moveTo(-len / 2, 0);
+      ctx.lineTo(len / 2, 13);
+      ctx.stroke();
+      ctx.restore();
+    }
     particles.draw(ctx);
     ctx.restore();
     // Golden-hour light: a warm vignette over the world, under the HUD,
@@ -449,6 +525,10 @@ export class Renderer {
       ctx.fillStyle = '#22d3ee';
       ctx.font = 'bold 13px system-ui, sans-serif';
       ctx.fillText('BOOST!', 0, -82);
+    } else if (player.draft > 0) {
+      ctx.fillStyle = '#ffb703';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText('DRAFT!', 0, -82);
     } else if (player.drift > 0.3) {
       ctx.fillStyle = '#ffb703';
       ctx.font = 'bold 13px system-ui, sans-serif';
@@ -503,6 +583,29 @@ export class Renderer {
   }
 
   // --- Screens ---------------------------------------------------------------
+  // Cover title card: the game's name over a live race frame. The cover
+  // used to be the bare menu — a gradient with text and no cars — so the
+  // contact sheet opened on nothing happening. Now the lead image is the
+  // dogfight itself, with the title baked on as a top banner.
+  drawCoverTitle(ctx) {
+    const W = this.w;
+    const scrim = ctx.createLinearGradient(0, 0, 0, 190);
+    scrim.addColorStop(0, 'rgba(10, 16, 26, 0.78)');
+    scrim.addColorStop(1, 'rgba(10, 16, 26, 0)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, W, 190);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffb703';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillText('PACK RACING  ·  BOOST PADS  ·  SLIPSTREAM', W / 2, 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 56px system-ui, sans-serif';
+    ctx.fillText('SUNSET COAST GRAND PRIX', W / 2, 108);
+    ctx.fillStyle = '#e8eef4';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillText('Five cars, one coastal circuit, three laps — ride the wake, hit the pads, win the fight.', W / 2, 142);
+  }
+
   drawMenu(ctx, difficulty, hover) {
     const W = this.w;
     const H = this.h;
@@ -517,7 +620,7 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffb703';
     ctx.font = 'bold 15px system-ui, sans-serif';
-    ctx.fillText('MAKE.FUN  ·  SUNSET COAST CIRCUIT  ·  5 CARS  ·  PACK RACING  ·  BOOST PADS', W / 2, 108);
+    ctx.fillText('MAKE.FUN  ·  SUNSET COAST CIRCUIT  ·  5 CARS  ·  PACK RACING  ·  BOOST PADS  ·  SLIPSTREAM', W / 2, 108);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 64px system-ui, sans-serif';
     ctx.fillText('SUNSET COAST', W / 2, 178);

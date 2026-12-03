@@ -182,32 +182,54 @@ export class Game {
       car.travel = (car.lap - 1) * this.track.count + car.progress + car.lineDist;
     };
     const hairpin = this.track.nearest(2350, 500).index;
+    // A draft train: five cars single-file on the racing line, 20-sample
+    // (~83 px) gaps, at speed — every trailer rides the amber wake of the
+    // car ahead. Single file matters: the v4 hairpin pack staged two
+    // abreast at 11-sample gaps, and the cars converged, collided and
+    // concertinaed into one knot at 55 km/h. A train on a straight holds
+    // its gaps (the follow logic lifts and brakes to hold ~70 px) and
+    // the amber cones read as a chain.
+    const train = (anchor, speed, raceTime, lap, gate, lapStart, bestLap, lapTimes, gap = 20) => {
+      this.state = 'racing';
+      this.raceTime = raceTime;
+      for (let k = 0; k < 5; k++) {
+        const car = this.cars[k];
+        car.lap = lap; car.gate = gate;
+        car.raceTime = raceTime; car.lapStart = lapStart;
+        car.bestLap = bestLap; car.lapTimes = lapTimes;
+        place(car, (anchor - k * gap + this.track.count) % this.track.count, 0, speed);
+      }
+      this.simulate(0.5);
+    };
     if (mode === 'menu') {
       // The title screen itself: the sunset gradient, the game's name in
       // 64px type, the difficulty choice. It is the cover — the one frame
       // in the field that says what the game is.
       this.state = 'menu';
+    } else if (mode === 'cover') {
+      // The cover: the draft train down the beach straight, sea on the
+      // right, with the game's title baked on as a top banner. The old
+      // cover was the bare menu — a gradient with text and no cars — so
+      // the contact sheet opened on nothing happening. Now the lead image
+      // is the race itself, name and all. The train crosses the beach
+      // pad during the pre-sim, so the boost rings are still lit when
+      // the camera takes the frame. Gaps are 12 samples here, not 20:
+      // the beach straight runs vertically, so a 20-sample train spills
+      // the last car off the bottom of the frame under the title card.
+      this.coverTitle = true;
+      train(400, 480, 52, 2, 7, 27, 24.318, [24.318], 12);
     } else if (mode === 'start') {
       this.state = 'countdown';
       this.countdown = 1.7; // two lights lit; GO follows 0.7 s later
       this.lights = 2;
       this.beepStep = 2;
     } else if (mode === 'pack') {
-      // Lap 2, all five cars nose-to-tail through the hairpin — the
-      // dogfight, not a parade. 11-sample gaps are one car length plus a
-      // breath; the hairpin-exit pad sits just past the apex so the pack
-      // crosses it as the camera takes the frame.
-      this.state = 'racing';
-      this.raceTime = 74;
-      const slots = [0, 1, 2, 3, 4];
-      slots.forEach((ci, k) => {
-        const car = this.cars[ci];
-        car.lap = 2; car.gate = 13;
-        car.raceTime = 74; car.lapStart = 38;
-        car.bestLap = 24.318; car.lapTimes = [24.318];
-        place(car, (hairpin - k * 11 + this.track.count) % this.track.count, (k % 2 === 0 ? -16 : 16), 270);
-      });
-      this.simulate(0.9);
+      // Lap 2, the draft train down the southern straight — five cars
+      // single-file on the racing line, each riding the amber wake of
+      // the car ahead. The old hairpin pack staged two abreast at
+      // 11-sample gaps and concertinaed into one knot at 55 km/h; a
+      // train on a straight holds its gaps and the cones read as a chain.
+      train(180, 480, 40, 2, 3, 15, 24.318, [24.318]);
     } else if (mode === 'coast') {
       // Lap 2, player leading down the beach straight, ocean on the right.
       // The pack is staged tight (11-sample gaps, one car length) and
@@ -228,21 +250,33 @@ export class Game {
       this.simulate(0.5);
     } else if (mode === 'finish') {
       // Final lap, player about to cross the line with the pack tight
-      // behind — 10-sample gaps, so all five cars and the start pad just
-      // past the line are in the frame when the confetti flies.
+      // behind — 20-sample gaps and staggered lanes, so all five cars
+      // and the start pad just past the line are in the frame when the
+      // confetti flies. v3 staged them 10 samples apart on near-identical
+      // lanes and the cars collapsed into one unreadable blob on the line;
+      // v4's first try at 14 still bunched up, because the draft lets the
+      // trailers close the gap during the live window — so the gaps grow
+      // again and the live window shrinks.
       this.state = 'racing';
       this.raceTime = 148;
+      const lanes = [6, -34, 30, -46, 42];
       this.cars.forEach((car, ci) => {
         car.lap = 3; car.gate = 0;
         car.raceTime = 148; car.lapStart = 101;
         car.bestLap = 23.841; car.lapTimes = [24.318, 23.841];
-        const behind = 12 + ci * 10;
-        place(car, (this.track.count - behind) % this.track.count, ci === 0 ? 6 : (ci % 2 ? 24 : -20), 500 - ci * 16);
+        const behind = 24 + ci * 24;
+        place(car, (this.track.count - behind) % this.track.count, lanes[ci], 500 - ci * 40);
       });
-      this.simulate(0.15);
+      this.simulate(0.1);
     } else {
       this.startRace();
     }
+    // Snap the camera onto the player: it eases from the grid position
+    // at 8% a frame, and with only a 0.4–0.9 s live window it never
+    // catches up — the player sat off-centre and the train's tail car
+    // fell off the bottom of the cover frame.
+    this.renderer.camX = this.player.x;
+    this.renderer.camY = this.player.y;
     this.presetDone = true;
   }
 
@@ -269,7 +303,7 @@ export class Game {
         const rubber = i === 0 ? 1 : 1 + Math.max(-0.04, Math.min(0.05, (playerProg - raceProgress(this.track, car)) / 1400));
         input = driver.read(this.track, dt, rubber, this.cars);
       }
-      const events = car.step(this.track, input, dt);
+      const events = car.step(this.track, input, dt, this.cars);
       if (!headless && events.skid) this.sound.skid(Math.min(1, car.drift));
       if (events.boosted && !headless) {
         for (let k = 0; k < 6; k++) this.particles.puff(car.x, car.y, 'spark');
@@ -351,6 +385,7 @@ export class Game {
     } else if (this.state === 'racing') {
       this.stepRace(dt, false);
       this.renderer.drawWorld(ctx, this.track, this.cars, this.particles, this.player, this.time);
+      if (this.coverTitle) this.renderer.drawCoverTitle(ctx);
       // The green light and GO! linger briefly after the start, so the
       // start reads as a start instead of vanishing on the first frame.
       this.drawRaceHud(ctx, this.raceTime < 1.2 ? 3 : null);

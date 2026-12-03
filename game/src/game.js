@@ -182,8 +182,12 @@ export class Game {
       car.travel = (car.lap - 1) * this.track.count + car.progress + car.lineDist;
     };
     const hairpin = this.track.nearest(2350, 500).index;
-    const straight = this.track.nearest(2490, 850).index;
-    if (mode === 'start') {
+    if (mode === 'menu') {
+      // The title screen itself: the sunset gradient, the game's name in
+      // 64px type, the difficulty choice. It is the cover — the one frame
+      // in the field that says what the game is.
+      this.state = 'menu';
+    } else if (mode === 'start') {
       this.state = 'countdown';
       this.countdown = 1.7; // two lights lit; GO follows 0.7 s later
       this.lights = 2;
@@ -203,16 +207,21 @@ export class Game {
       this.simulate(0.9);
     } else if (mode === 'coast') {
       // Lap 2, player leading down the beach straight, ocean on the right.
+      // Anchored well south of the hairpin and pre-simulated only briefly,
+      // so the player is still on the straight — on the road, sea beside
+      // them — when the camera takes the frame, not already wide into the
+      // grass at the hairpin.
       this.state = 'racing';
       this.raceTime = 52;
+      const beach = this.track.nearest(2490, 1100).index;
       this.cars.forEach((car, ci) => {
         car.lap = 2; car.gate = 9;
         car.raceTime = 52; car.lapStart = 27;
         car.bestLap = 24.318; car.lapTimes = [24.318];
         const behind = ci === 0 ? 0 : 40 + ci * 34;
-        place(car, (straight - behind + this.track.count) % this.track.count, ci === 0 ? -12 : (ci % 2 ? 20 : -26), 520 - ci * 12);
+        place(car, (beach - behind + this.track.count) % this.track.count, ci === 0 ? -12 : (ci % 2 ? 20 : -26), 470 - ci * 12);
       });
-      this.simulate(0.8);
+      this.simulate(0.5);
     } else if (mode === 'finish') {
       // Final lap, player about to cross the line with the pack behind.
       this.state = 'racing';

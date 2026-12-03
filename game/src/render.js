@@ -56,12 +56,13 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 function drawCarShape(ctx, car) {
-  // Shadow, then a top-down car: body, cabin, nose stripe, number, lights.
+  // Long warm shadow, thrown east by the low western sun, then a top-down
+  // car: body, cabin, nose stripe, number, lights.
   ctx.save();
-  ctx.translate(car.x + 5, car.y + 7);
+  ctx.translate(car.x + 20, car.y + 9);
   ctx.rotate(car.angle);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-  roundRect(ctx, -21, -11, 42, 22, 7);
+  ctx.fillStyle = 'rgba(70, 35, 0, 0.35)';
+  roundRect(ctx, -24, -11, 48, 22, 7);
   ctx.fill();
   ctx.restore();
   ctx.save();
@@ -122,21 +123,25 @@ export class Renderer {
     const W = this.w;
     const H = this.h;
     // Camera: follow the player, eased, clamped to the world.
-    const tx = Math.max(W / 2 - 160, Math.min(WORLD_W - W / 2 + 160, player.x));
-    const ty = Math.max(H / 2 - 120, Math.min(WORLD_H - H / 2 + 120, player.y));
+    // Zoomed 1.5x (v2): cars read at contact-sheet thumbnail size instead
+    // of vanishing into specks, and the dead grass around the road shrinks.
+    const scale = 1.5;
+    const hw = W / (2 * scale);
+    const hh = H / (2 * scale);
+    const tx = Math.max(hw - 160, Math.min(WORLD_W - hw + 160, player.x));
+    const ty = Math.max(hh - 120, Math.min(WORLD_H - hh + 120, player.y));
     this.camX += (tx - this.camX) * 0.08;
     this.camY += (ty - this.camY) * 0.08;
-    const scale = 1.0;
     const ox = W / 2 - this.camX * scale;
     const oy = H / 2 - this.camY * scale;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
-    const vx0 = this.camX - W / 2 - 80, vy0 = this.camY - H / 2 - 80;
-    const vx1 = this.camX + W / 2 + 80, vy1 = this.camY + H / 2 + 80;
+    const vx0 = this.camX - hw - 80, vy0 = this.camY - hh - 80;
+    const vx1 = this.camX + hw + 80, vy1 = this.camY + hh + 80;
 
     // Ground: grass, then the beach strip and the ocean to the east.
-    ctx.fillStyle = '#5d8a4a';
+    ctx.fillStyle = '#6f8442';
     ctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
     ctx.fillStyle = '#e8d39a'; // sand
     ctx.fillRect(2490, vy0, WORLD_W - 2490, vy1 - vy0);
@@ -156,10 +161,24 @@ export class Renderer {
       }
       ctx.stroke();
     }
+    // Sun glitter on the water: short gold dashes shimmering with time,
+    // the low sun's path across the sea.
+    ctx.strokeStyle = 'rgba(255, 214, 110, 0.8)';
+    ctx.lineWidth = 3;
+    for (let gy = 60; gy < WORLD_H; gy += 210) {
+      const gx = 2630 + ((gy * 7 + Math.floor(time * 30)) % 90);
+      const gy2 = gy + Math.sin(time * 1.4 + gy) * 4;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy2);
+      ctx.lineTo(gx + 34, gy2);
+      ctx.stroke();
+    }
 
     // Scenery.
     for (const t of track.scenery.trees) {
       if (t.x < vx0 || t.x > vx1 || t.y < vy0 || t.y > vy1) continue;
+      ctx.fillStyle = 'rgba(70, 35, 0, 0.25)';
+      ctx.beginPath(); ctx.ellipse(t.x + 12, t.y + 8, 13 * t.s, 9 * t.s, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = t.hue > 0.5 ? '#2f6b2f' : '#3a7d33';
       ctx.beginPath(); ctx.arc(t.x, t.y, 13 * t.s, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#6b4a2a';
@@ -199,6 +218,13 @@ export class Renderer {
     for (const car of cars) drawCarShape(ctx, car);
     particles.draw(ctx);
     ctx.restore();
+    // Golden-hour light: a warm vignette over the world, under the HUD,
+    // so every frame reads as sunset instead of midday.
+    const glow = ctx.createRadialGradient(W / 2, H * 0.42, H * 0.35, W / 2, H * 0.5, H * 0.95);
+    glow.addColorStop(0, 'rgba(255, 190, 90, 0)');
+    glow.addColorStop(1, 'rgba(255, 150, 40, 0.14)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
   }
 
   drawTrack(ctx, track, vx0, vy0, vx1, vy1, time) {

@@ -4,7 +4,7 @@
 // changes drift), grip that falls off the road, and circle collisions
 // between cars. No rendering, no input mapping here.
 
-import { ROAD_HALF, WORLD_W, WORLD_H } from './track.js';
+import { ROAD_HALF, WORLD_W, WORLD_H, padAtSample } from './track.js';
 
 export const CAR_RADIUS = 17;
 
@@ -41,6 +41,8 @@ export class Car {
     this.finishTime = 0;
     this.bestLap = 0;
     this.collisionFlash = 0;
+    this.boost = 0; // seconds of pad boost left
+    this.boostCd = 0; // seconds until the next pad can trigger again
     // Unwrapped distance travelled, in samples, since the car was placed.
     // Laps and gates are judged on this, never on a single frame's progress:
     // a car that slides across the infield can jump 200 samples in one
@@ -68,11 +70,21 @@ export class Car {
   // Drive one step. input: { throttle 0..1, brake 0..1, steer -1..1,
   // handbrake bool }. dt in seconds. Returns events for sound/particles.
   step(track, input, dt) {
-    const events = { skid: false, scrape: false, bump: false };
+    const events = { skid: false, scrape: false, bump: false, boosted: false };
     const spec = this.spec;
     const near = track.nearest(this.x, this.y, this.progress);
     this.offRoad = near.dist > ROAD_HALF - 4;
     this.progress = near.index;
+
+    // Boost pads: crossing a glowing pad on the road (not the grass beside
+    // it) gives 1.2 s at +35% top speed, then a 4 s cooldown per car.
+    if (this.boostCd > 0) this.boostCd -= dt;
+    if (this.boost > 0) this.boost -= dt;
+    if (!this.offRoad && this.boost <= 0 && this.boostCd <= 0 && padAtSample(this.progress, track.count)) {
+      this.boost = 1.2;
+      this.boostCd = 4;
+      events.boosted = true;
+    }
 
     // Steering: sharper at low speed, lazier at full tilt, numb while spun.
     const steerTarget = this.spin > 0 ? 0 : input.steer;
@@ -83,9 +95,11 @@ export class Car {
     if (this.spin > 0) this.spin -= dt;
 
     // Longitudinal: throttle, brake/reverse, drag, off-road bogging.
-    const top = this.offRoad ? spec.top * 0.52 : spec.top;
+    // A live pad boost raises the top speed and the acceleration.
+    const boosting = this.boost > 0;
+    const top = (this.offRoad ? spec.top * 0.52 : spec.top) * (boosting ? 1.35 : 1);
     if (input.throttle > 0 && this.speed < top) {
-      this.speed += spec.accel * input.throttle * dt * (1 - this.speed / (top * 1.15));
+      this.speed += spec.accel * (boosting ? 1.4 : 1) * input.throttle * dt * (1 - this.speed / (top * 1.15));
     }
     if (input.brake > 0) {
       if (this.speed > 8) this.speed -= 720 * input.brake * dt;

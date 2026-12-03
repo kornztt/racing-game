@@ -1,1 +1,1 @@
-[{"name":"1-cover.jpg","query":"?shot=menu&seed=1","waitMs":900},{"name":"2-start.jpg","query":"?shot=start&seed=1","waitMs":900},{"name":"3-coast.jpg","query":"?shot=coast&seed=1","waitMs":400},{"name":"4-finish.jpg","query":"?shot=finish&seed=1","waitMs":700}]
+[{"name":"1-cover.jpg","query":"?shot=menu&seed=1","waitMs":900},{"name":"2-pack.jpg","query":"?shot=pack&seed=1","waitMs":500},{"name":"3-coast.jpg","query":"?shot=coast&seed=1","waitMs":400},{"name":"4-finish.jpg","query":"?shot=finish&seed=1","waitMs":700}]

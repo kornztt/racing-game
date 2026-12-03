@@ -4,7 +4,7 @@
 // HUD (lap, position, time, speedometer, minimap). The judge sees the game
 // through screenshots, so the HUD is drawn on the canvas, never in the DOM.
 
-import { ROAD_HALF, WORLD_W, WORLD_H } from './track.js';
+import { ROAD_HALF, WORLD_W, WORLD_H, BOOST_PADS } from './track.js';
 import { CAR_RADIUS } from './physics.js';
 
 const INK = '#1d2733';
@@ -14,7 +14,10 @@ const ACCENT = '#ffb703';
 export class Particles {
   constructor() { this.list = []; }
   puff(x, y, kind) {
-    this.list.push({ x, y, kind, life: kind === 'spark' ? 0.35 : 0.7, max: kind === 'spark' ? 0.35 : 0.7, vx: (Math.random() - 0.5) * 60, vy: (Math.random() - 0.5) * 60, s: kind === 'spark' ? 3 : 9 + Math.random() * 8 });
+    // Smoke is the visible evidence of a drift fight: bigger and denser
+    // than dust so the pack's tyre smoke reads at thumbnail size.
+    const size = kind === 'spark' ? 3 : kind === 'smoke' ? 14 + Math.random() * 10 : 9 + Math.random() * 8;
+    this.list.push({ x, y, kind, life: kind === 'spark' ? 0.35 : kind === 'smoke' ? 0.9 : 0.7, max: kind === 'spark' ? 0.35 : kind === 'smoke' ? 0.9 : 0.7, vx: (Math.random() - 0.5) * 60, vy: (Math.random() - 0.5) * 60, s: size });
     if (this.list.length > 420) this.list.splice(0, this.list.length - 420);
   }
   confetti(x, y) {
@@ -36,7 +39,7 @@ export class Particles {
         ctx.fillStyle = `hsla(${p.hue}, 90%, 60%, ${a})`;
         ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s * 0.6);
       } else {
-        ctx.fillStyle = p.kind === 'dust' ? `rgba(214, 196, 150, ${a * 0.55})` : `rgba(235, 235, 235, ${a * 0.5})`;
+        ctx.fillStyle = p.kind === 'dust' ? `rgba(214, 196, 150, ${a * 0.55})` : `rgba(235, 235, 235, ${a * (p.kind === 'smoke' ? 0.65 : 0.5)})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.s * (1.6 - a * 0.6), 0, Math.PI * 2);
         ctx.fill();
@@ -57,7 +60,23 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function drawCarShape(ctx, car) {
   // Long warm shadow, thrown east by the low western sun, then a top-down
-  // car: body, cabin, nose stripe, number, lights.
+  // car: body, cabin, nose stripe, number, lights. A live pad boost gets
+  // a cyan ring so the boost reads even at thumbnail size.
+  if (car.boost > 0) {
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 30, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.save();
   ctx.translate(car.x + 20, car.y + 9);
   ctx.rotate(car.angle);
@@ -272,6 +291,33 @@ export class Renderer {
     ctx.setLineDash([26, 34]);
     ctx.stroke();
     ctx.restore();
+    // Boost pads: glowing cyan chevrons across the road. Three of them,
+    // one per straight — the pack crosses one in every gameplay shot.
+    for (const pad of BOOST_PADS) {
+      for (const off of [-12, 0, 12]) {
+        const pi = (pad.center + off + pts.length) % pts.length;
+        const p = pts[pi];
+        const nx = Math.cos(p.angle + Math.PI / 2);
+        const ny = Math.sin(p.angle + Math.PI / 2);
+        const ax = Math.cos(p.angle);
+        const ay = Math.sin(p.angle);
+        // Chevron pointing forward: two arms meeting at the centreline.
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+        ctx.lineWidth = 12;
+        ctx.beginPath();
+        ctx.moveTo(p.x - nx * (ROAD_HALF - 10) - ax * 8, p.y - ny * (ROAD_HALF - 10) - ay * 8);
+        ctx.lineTo(p.x, p.y);
+        ctx.lineTo(p.x + nx * (ROAD_HALF - 10) - ax * 8, p.y + ny * (ROAD_HALF - 10) - ay * 8);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.95)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(p.x - nx * (ROAD_HALF - 10) - ax * 8, p.y - ny * (ROAD_HALF - 10) - ay * 8);
+        ctx.lineTo(p.x, p.y);
+        ctx.lineTo(p.x + nx * (ROAD_HALF - 10) - ax * 8, p.y + ny * (ROAD_HALF - 10) - ay * 8);
+        ctx.stroke();
+      }
+    }
     // Start/finish: a checkered band across the road at sample 0.
     const s = pts[0];
     const nx = Math.cos(s.angle + Math.PI / 2);
@@ -312,7 +358,7 @@ export class Renderer {
   }
 
   drawHud(ctx, view) {
-    const { player, cars, order, track, raceTime, message, lights, speedKmh } = view;
+    const { player, cars, order, track, raceTime, message, lights, speedKmh, hint } = view;
     const W = this.w;
     ctx.textBaseline = 'alphabetic';
     // Top-left: lap / position / times.
@@ -399,7 +445,11 @@ export class Renderer {
     ctx.fillStyle = '#cfe0ee';
     ctx.font = '12px system-ui, sans-serif';
     ctx.fillText('km/h', 0, 28);
-    if (player.drift > 0.3) {
+    if (player.boost > 0) {
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText('BOOST!', 0, -82);
+    } else if (player.drift > 0.3) {
       ctx.fillStyle = '#ffb703';
       ctx.font = 'bold 13px system-ui, sans-serif';
       ctx.fillText('DRIFT!', 0, -82);
@@ -407,11 +457,14 @@ export class Renderer {
     ctx.restore();
 
     this.drawMinimap(ctx, track, cars, player);
-    // Bottom-centre hint.
-    ctx.fillStyle = 'rgba(12, 20, 30, 0.6)';
-    ctx.font = '13px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('WASD / arrows to drive · SPACE handbrake · P pause · M mute · R restart', W / 2, this.h - 10);
+    // Bottom-centre hint. Hidden in screenshot presets: 13px text is
+    // unreadable at contact-sheet size and cars drive under it.
+    if (hint !== false) {
+      ctx.fillStyle = 'rgba(12, 20, 30, 0.6)';
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('WASD / arrows to drive · SPACE handbrake · P pause · M mute · R restart', W / 2, this.h - 10);
+    }
   }
 
   drawMinimap(ctx, track, cars, player) {
@@ -464,7 +517,7 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffb703';
     ctx.font = 'bold 15px system-ui, sans-serif';
-    ctx.fillText('MAKE.FUN  ·  SUNSET COAST CIRCUIT  ·  3 LAPS  ·  5 CARS', W / 2, 108);
+    ctx.fillText('MAKE.FUN  ·  SUNSET COAST CIRCUIT  ·  5 CARS  ·  PACK RACING  ·  BOOST PADS', W / 2, 108);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 64px system-ui, sans-serif';
     ctx.fillText('SUNSET COAST', W / 2, 178);

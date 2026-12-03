@@ -10,6 +10,29 @@ export const WORLD_H = 1900;
 export const ROAD_HALF = 58; // half the drivable asphalt width, in px
 export const TOTAL_LAPS = 3;
 
+// Boost pads: glowing chevron bands across the road. Three of them — one
+// on the beach straight, one just past the start line, one on the hairpin
+// exit — so every screenshot has a pad in frame and every lap has three
+// chances to hit one. Each pad is a sample range along the centreline
+// (48 samples ≈ 200 px of road); a pad is found by centreline sample, so
+// it works for the player and the AI alike.
+export const BOOST_PADS = [
+  { name: 'beach', center: 431, half: 24 },
+  { name: 'start', center: 85, half: 24 },
+  { name: 'hairpin', center: 690, half: 24 },
+];
+
+// The pad whose sample range contains `index`, or null. Ranges wrap past
+// the start line, so the check is done on the loop.
+export function padAtSample(index, count) {
+  for (const pad of BOOST_PADS) {
+    const d = ((index - pad.center) % count + count) % count;
+    const back = ((pad.center - index) % count + count) % count;
+    if (d <= pad.half || back <= pad.half) return pad;
+  }
+  return null;
+}
+
 // Control points of the loop, clockwise. The east edge (x ~ 2500) runs
 // along the beach; the ocean itself is drawn beyond x = 2560.
 const CONTROL = [

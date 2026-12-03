@@ -193,7 +193,10 @@ export class Game {
       this.lights = 2;
       this.beepStep = 2;
     } else if (mode === 'pack') {
-      // Lap 2, all five cars nose-to-tail through the hairpin.
+      // Lap 2, all five cars nose-to-tail through the hairpin — the
+      // dogfight, not a parade. 11-sample gaps are one car length plus a
+      // breath; the hairpin-exit pad sits just past the apex so the pack
+      // crosses it as the camera takes the frame.
       this.state = 'racing';
       this.raceTime = 74;
       const slots = [0, 1, 2, 3, 4];
@@ -202,15 +205,16 @@ export class Game {
         car.lap = 2; car.gate = 13;
         car.raceTime = 74; car.lapStart = 38;
         car.bestLap = 24.318; car.lapTimes = [24.318];
-        place(car, (hairpin - k * 20 + this.track.count) % this.track.count, (k % 2 === 0 ? -16 : 16), 270);
+        place(car, (hairpin - k * 11 + this.track.count) % this.track.count, (k % 2 === 0 ? -16 : 16), 270);
       });
       this.simulate(0.9);
     } else if (mode === 'coast') {
       // Lap 2, player leading down the beach straight, ocean on the right.
-      // Anchored well south of the hairpin and pre-simulated only briefly,
-      // so the player is still on the straight — on the road, sea beside
-      // them — when the camera takes the frame, not already wide into the
-      // grass at the hairpin.
+      // The pack is staged tight (11-sample gaps, one car length) and
+      // placed 80 samples ahead of the beach pad, so after the 0.5 s
+      // pre-sim and the live window the pack is straddling the glowing
+      // pad when the camera takes the frame — on the road, sea beside
+      // them — not already wide into the grass at the hairpin.
       this.state = 'racing';
       this.raceTime = 52;
       const beach = this.track.nearest(2490, 1100).index;
@@ -218,19 +222,21 @@ export class Game {
         car.lap = 2; car.gate = 9;
         car.raceTime = 52; car.lapStart = 27;
         car.bestLap = 24.318; car.lapTimes = [24.318];
-        const behind = ci === 0 ? 0 : 40 + ci * 34;
-        place(car, (beach - behind + this.track.count) % this.track.count, ci === 0 ? -12 : (ci % 2 ? 20 : -26), 470 - ci * 12);
+        const behind = 80 + ci * 11;
+        place(car, (beach - behind + this.track.count) % this.track.count, ci === 0 ? 0 : (ci % 2 ? 20 : -26), 430 - ci * 12);
       });
       this.simulate(0.5);
     } else if (mode === 'finish') {
-      // Final lap, player about to cross the line with the pack behind.
+      // Final lap, player about to cross the line with the pack tight
+      // behind — 10-sample gaps, so all five cars and the start pad just
+      // past the line are in the frame when the confetti flies.
       this.state = 'racing';
       this.raceTime = 148;
       this.cars.forEach((car, ci) => {
         car.lap = 3; car.gate = 0;
         car.raceTime = 148; car.lapStart = 101;
         car.bestLap = 23.841; car.lapTimes = [24.318, 23.841];
-        const behind = ci === 0 ? 30 : 60 + ci * 30;
+        const behind = 12 + ci * 10;
         place(car, (this.track.count - behind) % this.track.count, ci === 0 ? 6 : (ci % 2 ? 24 : -20), 500 - ci * 16);
       });
       this.simulate(0.15);
@@ -264,15 +270,20 @@ export class Game {
         input = driver.read(this.track, dt, rubber, this.cars);
       }
       const events = car.step(this.track, input, dt);
-      if (!headless) {
-        if (events.skid) this.sound.skid(Math.min(1, car.drift));
-        if (car.skidding) {
-          this.renderer.addMarks(car);
-          if (Math.random() < 0.5) this.particles.puff(car.x - Math.cos(car.angle) * 16, car.y - Math.sin(car.angle) * 16, 'smoke');
-        }
-        if (car.offRoad && Math.abs(car.speed) > 120 && Math.random() < 0.4) {
-          this.particles.puff(car.x - Math.cos(car.angle) * 16, car.y - Math.sin(car.angle) * 16, 'dust');
-        }
+      if (!headless && events.skid) this.sound.skid(Math.min(1, car.drift));
+      if (events.boosted && !headless) {
+        for (let k = 0; k < 6; k++) this.particles.puff(car.x, car.y, 'spark');
+      }
+      // Tyre marks and drift smoke are visual race state, so they are laid
+      // down in headless pre-simulation too — a staged pack shot must show
+      // the fight already in progress, not a clean road. Only sound stays
+      // live-only.
+      if (car.skidding) {
+        this.renderer.addMarks(car);
+        if (Math.random() < 0.6) this.particles.puff(car.x - Math.cos(car.angle) * 16, car.y - Math.sin(car.angle) * 16, 'smoke');
+      }
+      if (car.offRoad && Math.abs(car.speed) > 120 && Math.random() < 0.4) {
+        this.particles.puff(car.x - Math.cos(car.angle) * 16, car.y - Math.sin(car.angle) * 16, 'dust');
       }
       const lapTime = updateLap(this.track, car, car.lapStart || 0);
       if (lapTime > 0) {
@@ -370,6 +381,9 @@ export class Game {
       message: msg,
       lights: lightsOverride === undefined ? null : lightsOverride,
       speedKmh,
+      // Screenshot presets hide the hint bar: 13px text is unreadable at
+      // contact-sheet size and cars drive under it.
+      hint: !this.shotMode,
     });
   }
 }

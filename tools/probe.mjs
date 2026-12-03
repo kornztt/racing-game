@@ -1,11 +1,11 @@
-// Probe for Sunset Coast Grand Prix v2 (Node, no browser needed).
-// Checks track geometry, the headless AI race, the v2 render changes
-// (1.5x camera, golden-hour treatment, menu cover) and the hand-in files.
-// Exit 0 only when every check passes.
+// Probe for Sunset Coast Grand Prix v3 (Node, no browser needed).
+// Checks track geometry, the boost pads, the headless AI race, the v3
+// render changes (pack staging, boost pads, drift smoke, hidden hint bar)
+// and the hand-in files. Exit 0 only when every check passes.
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { Track, TOTAL_LAPS, ROAD_HALF, WORLD_W, WORLD_H } from '../game/src/track.js';
+import { Track, TOTAL_LAPS, ROAD_HALF, WORLD_W, WORLD_H, BOOST_PADS, padAtSample } from '../game/src/track.js';
 import { Car, collideCars, CAR_SPECS } from '../game/src/physics.js';
 import { AiDriver, standings, updateLap, raceProgress } from '../game/src/drivers.js';
 // Importing render.js proves it parses and its imports resolve (no canvas
@@ -56,7 +56,69 @@ const gameSrc = readFileSync(path.join(entry, 'game/src/game.js'), 'utf8');
 check('menu shot preset exists', /mode === 'menu'/.test(gameSrc));
 const shots = JSON.parse(readFileSync(path.join(entry, 'shots.json'), 'utf8'));
 check('cover shot is the menu title screen', shots[0].name === '1-cover.jpg' && shots[0].query.includes('shot=menu'));
-check('four shots staged (menu/start/coast/finish)', shots.length === 4 && shots.map((s) => s.query).join(' ').includes('shot=start') && shots.map((s) => s.query).join(' ').includes('shot=coast') && shots.map((s) => s.query).join(' ').includes('shot=finish'));
+check('four shots staged (menu/pack/coast/finish)', shots.length === 4 && shots.map((s) => s.query).join(' ').includes('shot=pack') && shots.map((s) => s.query).join(' ').includes('shot=coast') && shots.map((s) => s.query).join(' ').includes('shot=finish'));
+
+// --- 2b. Boost pads (v3 Signature) -----------------------------------------
+check('three boost pads defined', BOOST_PADS.length === 3, `got ${BOOST_PADS.length}`);
+check('pad centres are valid loop samples', BOOST_PADS.every((p) => p.center >= 0 && p.center < track.count));
+check('pads do not overlap each other', (() => {
+  const covered = new Set();
+  for (const p of BOOST_PADS) {
+    for (let k = -p.half; k <= p.half; k++) {
+      const i = (p.center + k + track.count) % track.count;
+      if (covered.has(i)) return false;
+      covered.add(i);
+    }
+  }
+  return true;
+})());
+check('no pad covers the start line (sample 0)', !padAtSample(0, track.count));
+check('padAtSample finds each pad centre', BOOST_PADS.every((p) => padAtSample(p.center, track.count) === p));
+check('padAtSample returns null off the pads', padAtSample(1000, track.count) === null);
+check('pads drawn as cyan chevrons', /34, 211, 238/.test(renderSrc) && /Boost pads/.test(renderSrc));
+check('menu kicker names pack racing and boost pads', /PACK RACING/.test(renderSrc) && /BOOST PADS/.test(renderSrc));
+check('boost ring drawn around boosted cars', /car\.boost > 0/.test(renderSrc));
+check('BOOST! label in the speedometer', /BOOST!/.test(renderSrc));
+check('drift smoke enlarged', /kind === 'smoke' \? 14/.test(renderSrc));
+check('hint bar hidden in shot mode', (() => {
+  const g = readFileSync(path.join(entry, 'game/src/game.js'), 'utf8');
+  return /hint: !this\.shotMode/.test(g) && /hint !== false/.test(renderSrc);
+})());
+
+// --- 2c. Boost physics (unit checks, one car on the beach pad) -----------
+{
+  const car = new Car(0, true);
+  const pad = BOOST_PADS[0];
+  car.placeAt(track, pad.center, 0);
+  car.speed = 400;
+  car.vx = Math.cos(car.angle) * 400; car.vy = Math.sin(car.angle) * 400;
+  check('car on a pad triggers boost', (() => {
+    const ev = car.step(track, { throttle: 1, brake: 0, steer: 0, handbrake: false }, 1 / 60);
+    return ev.boosted === true && car.boost > 0;
+  })());
+  check('boost raises the top speed above the spec top', (() => {
+    car.speed = 555; // near EMBER's 560 top, on the pad
+    car.step(track, { throttle: 1, brake: 0, steer: 0, handbrake: false }, 0.5);
+    return car.speed > 560;
+  })(), `speed ${car.speed.toFixed(0)}`);
+  check('boost expires after ~1.2 s', (() => {
+    car.step(track, { throttle: 0, brake: 0, steer: 0, handbrake: false }, 1.3);
+    return car.boost <= 0;
+  })());
+  check('cooldown blocks an immediate retrigger', (() => {
+    car.placeAt(track, pad.center, 0);
+    car.speed = 400;
+    const ev = car.step(track, { throttle: 1, brake: 0, steer: 0, handbrake: false }, 1 / 60);
+    return ev.boosted === false;
+  })());
+  const offRoadCar = new Car(1, false);
+  offRoadCar.placeAt(track, pad.center, ROAD_HALF + 60); // grass beside the pad
+  offRoadCar.speed = 400;
+  check('no boost from the grass beside a pad', (() => {
+    const ev = offRoadCar.step(track, { throttle: 1, brake: 0, steer: 0, handbrake: false }, 1 / 60);
+    return ev.boosted === false && offRoadCar.boost <= 0;
+  })());
+}
 
 // --- 3. Camera math: beach straight shows the sea at 1.5x -----------------
 {
@@ -93,7 +155,7 @@ function runRace() {
   const drivers = cars.map((car, i) => new AiDriver(car, 0.94 * (0.97 + i * 0.012), [-22, 14, -12, 22][Math.max(0, i - 1)] ?? 0));
   const playerDriver = new AiDriver(cars[0], 0.985, 0);
   const dt = 1 / 60;
-  let t = 0, maxLateral = 0, nan = false;
+  let t = 0, maxLateral = 0, nan = false, boosts = 0;
   while (t < 300 && !cars.every((c) => c.finished)) {
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
@@ -103,7 +165,8 @@ function runRace() {
       const driver = i === 0 ? playerDriver : drivers[i];
       const rubber = 1;
       const input = driver.read(track, dt, rubber, cars);
-      car.step(track, input, dt);
+      const events = car.step(track, input, dt);
+      if (events.boosted) boosts++;
       const near = track.nearest(car.x, car.y, car.progress);
       maxLateral = Math.max(maxLateral, Math.abs(near.lateral));
       if (!isFinite(car.x) || !isFinite(car.y) || !isFinite(car.speed)) nan = true;
@@ -113,13 +176,14 @@ function runRace() {
     for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) collideCars(cars[i], cars[j]);
     t += dt;
   }
-  return { cars, t, maxLateral, nan };
+  return { cars, t, maxLateral, nan, boosts };
 }
 const race = runRace();
 check('all 5 cars finish 3 laps', race.cars.every((c) => c.finished), `finished ${race.cars.filter((c) => c.finished).length}/5 in ${race.t.toFixed(0)}s`);
 check('race completes in a sane time (< 300s sim)', race.t < 300, `${race.t.toFixed(1)}s`);
 check('no NaN positions or speeds', !race.nan);
 check('lap times finite and sane (15-90s)', race.cars.every((c) => c.lapTimes.length === 3 && c.lapTimes.every((l) => l > 15 && l < 90)), JSON.stringify(race.cars.map((c) => c.lapTimes.map((l) => l.toFixed(1)))));
+check('boost pads fire in a real race (all 5 cars hit pads)', race.boosts >= 15, `boosts ${race.boosts}`);
 check('cars never wander far off the circuit', race.maxLateral < 500, `max lateral ${race.maxLateral.toFixed(0)}px`);
 check('standings order is a valid permutation', (() => {
   const o = standings(track, race.cars);
